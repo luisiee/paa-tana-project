@@ -1,6 +1,6 @@
 # paa-tana-project
 
-We, *kobebrande* and *luisiee* are **Group 4** for the project of the course *Theoretical and Numerical Astrophysics* (TANA) for Physics and Astronomy at Ghent University. This project was done during the first semester of the academic year 2026-2027.
+We, *kobebrande* and *luisiee* are **group 4** for the project of the course *Theoretical and Numerical Astrophysics* (TANA) for Physics and Astronomy at Ghent University. This project was done during the first semester of the academic year 2026-2027.
 
 ## Result Reproduction
 
