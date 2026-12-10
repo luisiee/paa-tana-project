@@ -388,21 +388,32 @@ def plot_stellar_to_halo_mass_relation(
             log_halo_mass = np.log10(halo_mass[selected])
             log_ratio = np.log10(stellar_to_halo_ratio[selected])
 
-            # median ratio per log mass bin (instead of mean)
-            median_ratio = np.full(len(centers), np.nan)
+            # median ratio per log mass bin (instead of mean) and 68% around this
+            median = np.full(len(centers), np.nan)
+            lower = np.full(len(centers), np.nan)
+            upper = np.full(len(centers), np.nan)
             for index in range(len(centers)):
                 in_bin = (log_halo_mass >= edges[index]) & (
                     log_halo_mass < edges[index + 1]
                 )
-                if np.count_nonzero(in_bin) >= 3:
-                    median_ratio[index] = np.median(log_ratio[in_bin])
+                if np.count_nonzero(in_bin) >= 5:
+                    values = log_ratio[in_bin]
+                    lower[index], median[index], upper[index] = np.percentile(
+                        values, [16, 50, 84]
+                    )
 
-            occupied = np.isfinite(median_ratio)
-            ax.plot(
+
+            occupied = np.isfinite(median)
+            line, = ax.plot(
+                10**centers[occupied], 10**median[occupied], "o-", label=name
+            )
+            ax.fill_between(
                 10**centers[occupied],
-                10**median_ratio[occupied],
-                "o-",
-                label=name,
+                10**lower[occupied],
+                10**upper[occupied],
+                color=line.get_color(),
+                edgecolor=None,
+                alpha=0.15,
             )
 
     axs[0].set_title("Bounded stellar masses")
@@ -441,15 +452,7 @@ def plot_stellar_to_halo_mass_relation(
 def plot_baryon_fraction(
     data_dir="data", output=None, min_halo_mass=1e10, bin_width=0.2
 ):
-    """Compare group baryon fractions using bound and aperture masses.
-
-    The left panel uses gas, stellar, and black-hole masses bound to member
-    subhalos over their summed total bound mass. The right replaces only the
-    baryonic numerator with the sum of those components inside each member
-    subhalo's catalogue-defined aperture; it keeps the same group-mass
-    denominator. Neither includes diffuse or unassigned group material. A
-    dotted line marks the mean cosmic Omega_b/Omega_m across the simulations.
-    """
+    """Compare group baryon fractions using bound and aperture masses."""
     _validate_binning(min_halo_mass, bin_width)
 
     catalogues = _read_catalogues(data_dir)
@@ -474,18 +477,13 @@ def plot_baryon_fraction(
         group_baryon_mass = np.bincount(
             group_index, weights=baryon_mass
         )
-        aperature_baryon_mass = (
-            catalogue["aperture_gas_mass"]
-            + catalogue["aperture_stellar_mass"]
-            + catalogue["aperture_black_hole_mass"]
-        )
-        group_aperature_baryon_mass = np.bincount(
-            group_index, weights=aperature_baryon_mass
+        group_gas_mass = np.bincount(
+            group_index, weights=catalogue["gas_mass"]
         )
 
         for ax, halo_mass, halo_baryon_mass in (
             (axs[0], group_mass, group_baryon_mass),
-            (axs[1], group_mass, group_aperature_baryon_mass)
+            (axs[1], group_mass, group_gas_mass)
         ):
             fraction = np.full(len(halo_mass), np.nan)
             np.divide(
@@ -531,9 +529,8 @@ def plot_baryon_fraction(
 
     mean_cosmic_fraction = float(np.mean(cosmic_fractions))
 
-    axs[0].set_title("Bounded baryonic masses")
-    axs[1].set_title("Aperture baryonic masses")
-    fig.suptitle("Baryon fraction")
+    axs[0].set_title("Baryon fraction")
+    axs[1].set_title("Gas fraction")
 
     for ax in axs:
         ax.axhline(
@@ -546,11 +543,14 @@ def plot_baryon_fraction(
         ax.set_xlabel(
             r"$M_{\rm halo}\ [M_\odot]$"
         )
+        ax.legend(loc="lower right")
 
     axs[0].set_ylabel(
         r"median baryon fraction $M_b$ / $M_\mathrm{halo}$"
     )
+    axs[1].set_ylabel(
+        r"median gas fraction $M_\mathrm{gas}$ / $M_\mathrm{halo}$"
+    )
 
-    axs[1].legend(loc="center left")
     fig.tight_layout()
     _save_figure(fig, output)
