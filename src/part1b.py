@@ -28,14 +28,16 @@ def get_subhalo_data(tng_path, min_mass=0.0):
 
     with h5py.File(tng_path, "r") as f:
         h = float(f["Header"].attrs["HubbleParam"])
-        box_raw = float(f["Header"].attrs["BoxSize"])          # ckpc/h
-        pos_raw = np.asarray(f["Subhalo/SubhaloPos"], dtype=np.float64)  # ckpc/h
-        mass_raw = np.asarray(f["Subhalo/SubhaloMass"], dtype=np.float64)  # 1e10 Msun/h
+        box_raw = float(f["Header"].attrs["BoxSize"])
+        pos_raw = np.asarray(f["Subhalo/SubhaloPos"], dtype=np.float64)
+        mass_raw = np.asarray(f["Subhalo/SubhaloMass"], dtype=np.float64)
 
-    # ckpc/h -> cMpc, and 1e10 Msun/h -> Msun
-    box_size = ((box_raw / h) * units.kpc).to_value(units.Mpc)
-    positions = ((pos_raw / h) * units.kpc).to_value(units.Mpc)
-    masses = ((mass_raw / h) * 1e10 * units.M_sun).to_value(units.M_sun)
+        unit_length_cm = float(f["Parameters"].attrs["UnitLength_in_cm"])
+        unit_mass_g = float(f["Parameters"].attrs["UnitMass_in_g"])
+
+    box_size = ((box_raw / h * unit_length_cm) * units.cm).to_value(units.Mpc)
+    positions = ((pos_raw / h * unit_length_cm) * units.cm).to_value(units.Mpc)
+    masses = ((mass_raw / h * unit_mass_g) * units.g).to_value(units.M_sun)
 
     keep = masses > 0
     if min_mass > 0:
@@ -108,7 +110,7 @@ def get_correlation_estimator_comparison(
     rmax=None,
     bins=16,
     random_to_sim=1,
-    max_random=100_000,
+    max_random=1_000_000,
     rng_seed=42,
 ):
     """Natural (analytic RR) and Landy-Szalay xi(r) in periodic spherical shells."""
@@ -243,15 +245,14 @@ def plot_correlation_function_comparison(
 
     # we also plot the chi2 / len(radii) for different sizes of random catalogues
     # to see that the LS estimator converges to the natural estimator for pbc
-    low_naturals, low_ls = np.zeros((2, 5, natural.size), dtype=float)
-    low_naturals[0] = natural
-    low_ls[0] = ls
-    for i, random_to_sim in enumerate([0.8, 0.6, 0.4, 0.2]):
-        _, this_natural, this_ls = get_correlation_estimator_comparison(positions, box_size, random_to_sim=random_to_sim, **kwargs)
-        low_naturals[i+1] = this_natural
-        low_ls[i+1] = this_ls
+    err_naturals, err_ls = np.zeros((2, 5, natural.size), dtype=float)
+    random_to_sims = np.arange(1, 10, 2)
+    for i, random_to_sim in enumerate(random_to_sims):
+        err_radii, this_natural, this_ls = get_correlation_estimator_comparison(positions, box_size, rmax=0.02*box_size, random_to_sim=random_to_sim, **kwargs)
+        err_naturals[i] = this_natural
+        err_ls[i] = this_ls
 
-    reduced_chi2s = np.sum((low_naturals - low_ls)**2, axis=1, keepdims=False) / len(radii)
+    reduced_chi2s = np.sum((err_naturals - err_ls)**2, axis=1, keepdims=False) / len(err_radii)
 
     fig, axs = plt.subplots(ncols=2, figsize=(10, 5))
     axs[0].plot(radii[ok_nat], natural[ok_nat], "s-", label="natural (analytic RR)")
@@ -262,7 +263,7 @@ def plot_correlation_function_comparison(
     axs[0].set_ylabel(r"$\xi(r)$")
     axs[0].set_title("Subhalo autocorrelation function")
 
-    axs[1].plot(np.array([1.0, 0.8, 0.6, 0.4, 0.2]), reduced_chi2s, "s-")
+    axs[1].plot(random_to_sims, reduced_chi2s, "s-")
     axs[1].set_yscale("log")
     axs[1].set_xlabel(r"$N_\mathrm{R} / N_\mathrm{D}$")
     axs[1].set_ylabel(r"$\sum_r (\xi_\mathrm{LS}(r) - \xi_\mathrm{nat}(r))^2 / N_\mathrm{bins}$")
@@ -375,7 +376,7 @@ def plot_correlation_function(
             mass_xi[mass_ok],
             "o-",
             label=(
-                rf"$M_{{\rm sub}} > {min_mass:.1e}\,M_\odot$ "
+                rf"$M_{{\rm sub}} >$ {min_mass:.1e}$\,M_\odot$ "
                 f"($N={len(selected):,}$)"
             ),
         )
@@ -465,5 +466,128 @@ def plot_column_density(positions, n_bins=200, output=None):
     fig.colorbar(
         mesh, ax=axs, label=r"column density [$\mathrm{cMpc}^{-2}$]"
     )
+    if output is not None:
+        fig.savefig(output)
+
+
+def plot_correlation_function_random_effect(
+    positions,
+    box_size,
+    sample_sizes=(100_000, 200_000, 300_000, 400_000, 500_000),
+    n_samples=5,
+    output=None,
+    rng_seed=42,
+    **kwargs,
+):
+    """Plot correlation-function scatter across subsamples of increasing size."""
+
+    # --- ARGUMENT CHECKS ---
+
+    positions = np.asarray(positions, dtype=np.float64)
+    if positions.ndim != 2 or positions.shape[1] != 3:
+        raise ValueError("positions must have shape (N, 3)")
+    if len(positions) < 2:
+        raise ValueError("At least two positions are needed for a correlation function")
+    if not np.isfinite(positions).all():
+        raise ValueError("positions must contain only finite values")
+
+    sample_sizes = np.asarray(sample_sizes)
+    if (
+        sample_sizes.ndim != 1
+        or len(sample_sizes) < 2
+        or not np.issubdtype(sample_sizes.dtype, np.integer)
+        or (sample_sizes < 2).any()
+        or (sample_sizes > len(positions)).any()
+        or (np.diff(sample_sizes) <= 0).any()
+    ):
+        raise ValueError(
+            "sample_sizes must contain at least two strictly increasing integers "
+            "between 2 and the number of positions"
+        )
+    if not isinstance(n_samples, (int, np.integer)) or n_samples < 1:
+        raise ValueError("n_samples must be a positive integer")
+
+    # --- LEFT PLOT: INCREASING SAMPLE SIZE ---
+
+    correlations_by_size = []
+    for n_positions in sample_sizes:
+        sample = sample_positions(
+            positions,
+            max_halos=int(n_positions),
+            rng_seed=rng_seed,
+        )
+        _, sample_xi = get_correlation_estimator(
+            sample, box_size, **kwargs
+        )
+        correlations_by_size.append(sample_xi)
+
+    size_correlations = np.asarray(correlations_by_size)
+    finite = np.isfinite(size_correlations)
+    reference_xi = size_correlations[-1]
+    valid = finite & np.isfinite(reference_xi)[None, :]
+    if not valid.any():
+        raise ValueError(
+            "No comparable finite correlation bins with the largest sample"
+        )
+    size_differences = size_correlations - reference_xi[None, :]
+    size_deviations = [
+        np.sqrt(np.mean(differences[sample_valid] ** 2))
+        for differences, sample_valid in zip(size_differences, valid)
+    ]
+
+    fig, axs = plt.subplots(ncols=2, figsize=(10, 5))
+    axs[0].plot(sample_sizes, size_deviations, "o-")
+    axs[0].set_xticks(sample_sizes)
+    axs[0].set_xticklabels(
+        [rf"${n / 1e5:g} \times 10^5$" for n in sample_sizes]
+    )
+    axs[0].set_xlabel(r"$N_\mathrm{D}$")
+    axs[0].set_ylabel(r"RMS deviation from largest-sample $\xi(r)$")
+    axs[0].set_title("Subsample size effect")
+    axs[0].ticklabel_format(axis="y", style="plain", useOffset=False)
+
+    # --- RIGHT PLOT: DIFFERENT GENERATED SAMPLES OF FIXED SIZE ---
+
+    n_positions = int(sample_sizes[1])
+    random_correlations = [correlations_by_size[1]]
+    for i in range(1, n_samples):
+        sample = sample_positions(
+            positions,
+            max_halos=n_positions,
+            rng_seed=rng_seed + i,
+        )
+        _, sample_xi = get_correlation_estimator(
+            sample, box_size, **kwargs
+        )
+        random_correlations.append(sample_xi)
+
+    random_correlations = np.asarray(random_correlations)
+    random_finite = np.isfinite(random_correlations)
+    random_counts = random_finite.sum(axis=0)
+    random_mean = np.divide(
+        np.where(random_finite, random_correlations, 0).sum(axis=0),
+        random_counts,
+        out=np.full(random_correlations.shape[1], np.nan),
+        where=random_counts > 0,
+    )
+    random_valid = random_finite & np.isfinite(random_mean)[None, :]
+    if not random_valid.any():
+        raise ValueError("No comparable finite correlation bins across random samples")
+    random_deviations = []
+    for sample_xi, valid in zip(random_correlations, random_valid):
+        difference = sample_xi[valid] - random_mean[valid]
+        if not len(difference):
+            raise ValueError("A random sample has no finite bins to compare")
+        random_deviations.append(np.sqrt(np.mean(difference**2)))
+
+    sample_ids = np.arange(1, n_samples + 1)
+    axs[1].plot(sample_ids, random_deviations, "o-")
+    axs[1].set_xticks(sample_ids)
+    axs[1].set_xlim(0.5, n_samples + 0.5)
+    axs[1].set_xlabel("sample ID")
+    axs[1].set_ylabel(r"RMS deviation from mean $\xi(r)$")
+    axs[1].set_title(f"Random samples ($N={n_positions:,}$)")
+
+    fig.tight_layout()
     if output is not None:
         fig.savefig(output)
