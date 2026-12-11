@@ -4,9 +4,9 @@ import numpy as np
 from matplotlib import ticker
 
 SIMS = {
-    "TNG100": {"file": "data/TNG100cat.hdf5", "color": "tab:blue"},
-    "EAGLE":  {"file": "data/EAGLEcat.hdf5",  "color": "tab:orange"},
-    "SIMBA":  {"file": "data/SIMBAcat.hdf5",  "color": "tab:green"},
+    "TNG100": {"file": "data/TNG100cat.hdf5", "color": "C0"},
+    "EAGLE":  {"file": "data/EAGLEcat.hdf5",  "color": "C1"},
+    "SIMBA":  {"file": "data/SIMBAcat.hdf5",  "color": "C2"},
 }
 
 MSUN_G = 1.98841e33  # grams per solar mass
@@ -49,7 +49,7 @@ def binned_percentiles(x, y, width=0.25, min_count=10):
 
 def plot_mbh_mstar(sims=SIMS, min_mstar=1e9, output=None):
     """Plot everything"""
-    cmaps = {"TNG100": "Blues", "EAGLE": "Oranges", "SIMBA": "Greens"}
+    cmaps = {"TNG100": "Blues", "EAGLE": "Reds", "SIMBA": "Greens"}
     fig, axes = plt.subplot_mosaic(
         [["TNG100", "EAGLE", "SIMBA"], ["all", "all", "all"]],
         figsize=(12, 10), height_ratios=[1, 1.4],
@@ -123,7 +123,7 @@ def load_sfr(cfg, name="", min_ssfr=1e-11,
 
 def plot_sfr_mstar(sims=SIMS, min_mstar=1e9, min_ssfr=1e-11,
                    sfr_key="SubhaloSFRinRad", output=None):
-    cmaps = {"TNG100": "Blues", "EAGLE": "Oranges", "SIMBA": "Greens"}
+    cmaps = {"TNG100": "Blues", "EAGLE": "Reds", "SIMBA": "Greens"}
     fig, axes = plt.subplot_mosaic(
         [["TNG100", "EAGLE", "SIMBA"], ["all", "all", "all"]],
         figsize=(12, 10), height_ratios=[1, 1.4],
